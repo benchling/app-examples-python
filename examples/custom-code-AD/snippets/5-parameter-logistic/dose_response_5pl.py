@@ -63,6 +63,10 @@ def fit_5pl(concentrations: np.ndarray, responses: np.ndarray):
         hill=  dict(value=1.5,  min=0.1,  max=10),
         asym=  dict(value=1.0,  min=0.05, max=10),
     )
+    # With asym != 1 the 'ec50' parameter is the inflection point, not the
+    # concentration giving a half-maximal response. Solve five_pl(x) = (top + bottom) / 2
+    # for x; as a derived parameter lmfit also propagates its standard error.
+    params_5pl.add("ec50_halfmax", expr="ec50 / (2 ** (1 / asym) - 1) ** (1 / hill)")
     result_5pl = model.fit(responses, params_5pl, x=concentrations)
 
     # --- 4PL fit (asym locked to 1) for AIC comparison ---
@@ -126,10 +130,11 @@ def custom_code(inputs: list[IOData], **kwargs) -> list[IOData]:
     delta_aic = result_4pl.aic - result_5pl.aic
 
     summary = pd.DataFrame({
-        "Parameter": ["Bottom (%)", "Top (%)", "EC50 (µM)", "Hill Slope", "Asymmetry (F)", "R²", "AIC (5PL)", "ΔAIC vs 4PL"],
+        "Parameter": ["Bottom (%)", "Top (%)", "EC50 (µM)", "Inflection C (µM)", "Hill Slope", "Asymmetry (F)", "R²", "AIC (5PL)", "ΔAIC vs 4PL"],
         "Value": [
             round(float(p["bottom"].value), 3),
             round(float(p["top"].value),    3),
+            round(float(p["ec50_halfmax"].value), 4),
             round(float(p["ec50"].value),   4),
             round(float(p["hill"].value),   3),
             round(float(p["asym"].value),   3),
@@ -138,11 +143,13 @@ def custom_code(inputs: list[IOData], **kwargs) -> list[IOData]:
             round(float(delta_aic), 2),
         ],
         "Std_Error": [
-            _se(p["bottom"]), _se(p["top"]), _se(p["ec50"]),
+            _se(p["bottom"]), _se(p["top"]), _se(p["ec50_halfmax"]), _se(p["ec50"]),
             _se(p["hill"]),   _se(p["asym"]), None, None, None,
         ],
         "Note": [
-            "", "", "",
+            "", "",
+            "Concentration at half-maximal response",
+            "Equals EC50 only when asym=1.0",
             "", "asym=1.0 → standard 4PL",
             "", "",
             "Positive = 5PL preferred",
@@ -161,7 +168,7 @@ def custom_code(inputs: list[IOData], **kwargs) -> list[IOData]:
     fitted_at_conc = five_pl(conc, p["bottom"].value, p["top"].value,
                              p["ec50"].value, p["hill"].value, p["asym"].value)
     residuals = resp - fitted_at_conc
-    ec50_val  = float(p["ec50"].value)
+    ec50_val  = float(p["ec50_halfmax"].value)
 
     # --- Build figure: main curve + residuals subplot ---
     fig = make_subplots(
